@@ -2,9 +2,10 @@ import { query, type CanUseTool, type Options, type SDKMessage } from '@anthropi
 import { homedir } from 'node:os'
 import type { AgentEvent } from '@shared/events'
 import type { LimitWindow, WindowKind } from '@shared/usage'
-import { classifyToolCall, decide, summarizeToolCall } from '../policy/commandPolicy'
+import { classifyToolCall, decide, isReadOnlyCommand, summarizeToolCall } from '../policy/commandPolicy'
 import { join } from 'node:path'
-import { AGENT_CALL_TOOL, makeAgentCallTool } from '../team/agentCalls'
+import { AGENT_CALL_TOOL, DELEGATE_TOOL, makeTuttiServer } from '../team/agentCalls'
+import { leadInstructions } from '../team/prompts'
 import { BROWSER_TOOL_PREFIX, browserToolEvent } from '../browser/browserPolicy'
 import { BROWSER_HINT, makeBrowserServer } from '../browser/browserTools'
 import { safeEnv } from './env'
@@ -32,7 +33,10 @@ export function buildClaudeOptions(opts: AdapterRunOptions, canUseTool: CanUseTo
     ...(executableFor('claude') ? { pathToClaudeCodeExecutable: executableFor('claude') } : {}),
     plugins: opts.skillPlugin ? [{ type: 'local', path: opts.skillPlugin.path }] : [], skills: opts.skillPlugin?.names ?? [],
     mcpServers: {
-      ...(opts.askAgent && opts.mode !== 'consult' ? { tutti: makeAgentCallTool(opts.askAgent, opts.consultable) } : {}),
+      ...((opts.askAgent || (opts.mode === 'lead' && opts.delegate)) && opts.mode !== 'consult' ? { tutti: makeTuttiServer({
+        ...(opts.askAgent ? { askAgent: opts.askAgent, ...(opts.consultable ? { consultable: opts.consultable } : {}) } : {}),
+        ...(opts.mode === 'lead' && opts.delegate ? { delegate: opts.delegate } : {}),
+      }) } : {}),
       ...(opts.mode !== 'consult' ? Object.fromEntries((opts.mcp ?? []).map(m => [m.nome, m.launch.kind === 'http'
         ? { type: 'http' as const, url: m.launch.url }
         : { type: 'stdio' as const, command: m.launch.command, args: m.launch.args, env: m.launch.env }])) : {}),
@@ -41,11 +45,11 @@ export function buildClaudeOptions(opts: AdapterRunOptions, canUseTool: CanUseTo
       }, opts.askUser) } : {}),
     },
     permissionMode: 'default',
-    systemPrompt: { type: 'preset', preset: 'claude_code', append: [systemAppend(opts.agent, opts.instructions), opts.browser && opts.mode !== 'consult' ? BROWSER_HINT : ''].filter(Boolean).join('\n\n') },
+    systemPrompt: { type: 'preset', preset: 'claude_code', append: [systemAppend(opts.agent, opts.instructions), opts.mode === 'lead' ? leadInstructions(opts.agent.nome) : '', opts.browser && opts.mode !== 'consult' && opts.mode !== 'lead' ? BROWSER_HINT : ''].filter(Boolean).join('\n\n') },
     canUseTool,
     // Sozinho: escrita só no projeto, fora de .git/hooks e .git/config; falha alto se o sandbox não subir (spike-sandbox).
     // O modelo não pode pedir para sair do sandbox (allowUnsandboxedCommands); segredos da home ficam ilegíveis.
-    ...(opts.sandbox ? { sandbox: {
+    ...(opts.sandbox && opts.mode !== 'lead' ? { sandbox: {
       enabled: true, autoAllowBashIfSandboxed: false, failIfUnavailable: true, allowUnsandboxedCommands: false,
       filesystem: {
         allowWrite: [opts.cwd],
@@ -106,6 +110,39 @@ export function mapClaudeMessage(msg: SDKMessage, cwd: string): AgentEvent[] {
 
 interface AskInput { questions?: { question: string; options?: { label: string }[] }[] }
 const NO_ANSWER = 'O Natan não respondeu; siga com a opção mais sensata e registre a suposição.'
+const LEAD_DENY = 'O líder só lê. Para mudar arquivo, rodar comando ou testar, use passar_ao_time.'
+const LEAD_READ = new Set(['Read', 'Glob', 'Grep', 'LS', 'NotebookRead', 'TodoWrite'])
+
+async function askUserTool(opts: AdapterRunOptions, input: Record<string, unknown>) {
+  const answers: Record<string, string> = {}
+  for (const q of (input as AskInput).questions ?? []) {
+    const answer = await opts.askUser?.({ text: q.question, options: q.options?.map(o => o.label) })
+    if (answer == null) return { behavior: 'deny' as const, message: NO_ANSWER }
+    answers[q.question] = answer
+  }
+  return { behavior: 'allow' as const, updatedInput: { ...input, answers } }
+}
+
+/** Escrita em MCP: o cartão mostra o que vai ser escrito, não só o nome da ferramenta. */
+async function approveMcpWrite(opts: AdapterRunOptions, toolName: string, input: Record<string, unknown>) {
+  const [, server, tool] = toolName.match(/^mcp__(.+?)__(.+)$/)!
+  const args = JSON.stringify(input ?? {})
+  const ok = await opts.requestApproval({ toolName, summary: `${server}: ${tool} ${args.length > 400 ? `${args.slice(0, 399)}…` : args}`, reason: 'mcp' })
+  return ok ? { behavior: 'allow' as const, updatedInput: input } : { behavior: 'deny' as const, message: 'Natan negou esta ação do MCP.' }
+}
+
+/** Líder (desenho terminal-conversa §3.1): lê, passa ao time, pergunta; escrever em MCP sempre com o OK do Natan. */
+async function leadDecision(opts: AdapterRunOptions, toolName: string, input: Record<string, unknown>) {
+  const allow = { behavior: 'allow' as const, updatedInput: input }
+  if (toolName === DELEGATE_TOOL || toolName === 'ToolSearch' || (opts.askAgent && toolName === AGENT_CALL_TOOL)) return allow
+  const mcp = mcpToolAccess(opts.mcp ?? [], toolName)
+  if (mcp === 'read') return allow
+  if (mcp === 'write') return approveMcpWrite(opts, toolName, input)
+  if (toolName === 'AskUserQuestion') return askUserTool(opts, input)
+  if (LEAD_READ.has(toolName) && classifyToolCall({ toolName, input }, opts.cwd) === 'allow') return allow
+  if (toolName === 'Bash' && typeof input.command === 'string' && isReadOnlyCommand(input.command, opts.cwd)) return allow
+  return { behavior: 'deny' as const, message: LEAD_DENY }
+}
 
 export function makeCanUseTool(opts: AdapterRunOptions): CanUseTool {
   return async (toolName, input) => {
@@ -115,33 +152,20 @@ export function makeCanUseTool(opts: AdapterRunOptions): CanUseTool {
         ? { behavior: 'allow', updatedInput: input }
         : { behavior: 'deny', message: 'Modo consulta: só leitura.' }
     }
+    if (opts.mode === 'lead') return leadDecision(opts, toolName, input)
     // A ferramenta do app é carregada sob demanda: o Claude Code passa por ToolSearch antes (spike da Fase 3B).
     if (opts.askAgent && toolName === AGENT_CALL_TOOL) return { behavior: 'allow', updatedInput: input }
     if ((opts.askAgent || opts.browser || opts.mcp?.length) && toolName === 'ToolSearch') return { behavior: 'allow', updatedInput: input }
     // MCPs instalados (spec mcps §3): leitura livre; escrita pede aprovação em qualquer nível, inclusive no Sozinho.
     const mcp = mcpToolAccess(opts.mcp ?? [], toolName)
     if (mcp === 'read') return { behavior: 'allow', updatedInput: input }
-    if (mcp === 'write') {
-      const [, server, tool] = toolName.match(/^mcp__(.+?)__(.+)$/)!
-      const args = JSON.stringify(input ?? {})
-      // O cartão mostra o que vai ser escrito, não só o nome da ferramenta.
-      const ok = await opts.requestApproval({ toolName, summary: `${server}: ${tool} ${args.length > 400 ? `${args.slice(0, 399)}…` : args}`, reason: 'mcp' })
-      return ok ? { behavior: 'allow', updatedInput: input } : { behavior: 'deny', message: 'Natan negou esta ação do MCP.' }
-    }
+    if (mcp === 'write') return approveMcpWrite(opts, toolName, input)
     if (mcp === 'deny' && !(opts.browser && toolName.startsWith(BROWSER_TOOL_PREFIX)) && !(opts.askAgent && toolName === AGENT_CALL_TOOL)) {
       return { behavior: 'deny', message: 'Ferramenta de MCP não liberada para este agente.' }
     }
     // Cada ação no navegador é decidida lá dentro, olhando o site de verdade (browserService).
     if (opts.browser && toolName.startsWith(BROWSER_TOOL_PREFIX)) return { behavior: 'allow', updatedInput: input }
-    if (toolName === 'AskUserQuestion') {
-      const answers: Record<string, string> = {}
-      for (const q of (input as AskInput).questions ?? []) {
-        const answer = await opts.askUser?.({ text: q.question, options: q.options?.map(o => o.label) })
-        if (answer == null) return { behavior: 'deny', message: NO_ANSWER }
-        answers[q.question] = answer
-      }
-      return { behavior: 'allow', updatedInput: { ...input, answers } }
-    }
+    if (toolName === 'AskUserQuestion') return askUserTool(opts, input)
     const call = { toolName, input }
     // Sozinho sem a barreira do sandbox age como Aceitar edições (design §4.1.1).
     const level = opts.autonomy?.() ?? 'accept_edits'

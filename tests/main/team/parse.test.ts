@@ -108,3 +108,12 @@ describe('textos da esteira', () => {
     expect(executorPrompt({ tarefa: 't', pronto: 'p', consulta: true })).toContain('Responda direto ao Natan')
   })
 })
+
+describe('instruções do líder', () => {
+  it('manda passar ao time e pedir o OK do Natan para escrever no Linear', async () => {
+    const { leadInstructions } = await import('../../../src/main/team/prompts')
+    const t = leadInstructions('Bússola')
+    expect(t).toContain('passar_ao_time')
+    expect(t).toContain('OK do Natan')
+  })
+})

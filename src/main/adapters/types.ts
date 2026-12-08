@@ -2,7 +2,7 @@ import type { AgentDef } from '@shared/agents'
 import type { ApprovalReason, AutonomyLevel } from '@shared/autonomy'
 import type { AgentEvent } from '@shared/events'
 import type { BrowserService } from '../browser/browserService'
-import type { AskAgent } from '../team/agentCalls'
+import type { AskAgent, Delegate } from '../team/agentCalls'
 
 export interface AdapterRunOptions {
   agent: AgentDef
@@ -11,8 +11,13 @@ export interface AdapterRunOptions {
   model?: string
   instructions: string
   resumeSessionId?: string
-  /** `consult` = só leitura em qualquer ferramenta (triagem, confirmação, chamadas entre agentes). Padrão: `work`. */
-  mode?: 'work' | 'consult'
+  /**
+   * `consult` = só leitura em qualquer ferramenta (triagem, confirmação, chamadas entre agentes). Padrão: `work`.
+   * `lead` = o líder do terminal: só lê, passa trabalho ao time (`delegate`) e escreve em MCP só com aprovação.
+   */
+  mode?: 'work' | 'consult' | 'lead'
+  /** Ferramenta "passar ao time" do líder (só no modo `lead`; só o adaptador Claude usa). */
+  delegate?: Delegate
   signal: AbortSignal
   requestApproval(req: { toolName: string; summary: string; reason?: ApprovalReason }): Promise<boolean>
   /** Nível de autonomia do projeto, lido a cada pedido de permissão (ausente = Aceitar edições). */

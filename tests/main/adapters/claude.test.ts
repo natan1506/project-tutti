@@ -250,3 +250,47 @@ describe('MCPs instalados no Tutti', () => {
     expect(await can('ToolSearch', {}, { signal: new AbortController().signal } as never)).toMatchObject({ behavior: 'allow' })
   })
 })
+
+describe('modo líder', () => {
+  const LINEAR: import('../../../src/main/mcp/forAgent').ResolvedMcp = {
+    nome: 'linear', launch: { kind: 'http', url: 'https://mcp.linear.app/mcp' }, read: ['get_issue', 'list_issues'], write: true,
+  }
+  const ctx = { signal: new AbortController().signal, toolUseID: 't' } as never
+  const lead = (o: Partial<AdapterRunOptions> = {}) => opts({ agent: getAgent('bussola'), mode: 'lead', delegate: async () => 'ok', ...o })
+
+  it('lê arquivo do projeto e roda git log', async () => {
+    const can = makeCanUseTool(lead())
+    expect(await can('Read', { file_path: cwd + '/a.ts' }, ctx)).toMatchObject({ behavior: 'allow' })
+    expect(await can('Bash', { command: 'git log -3' }, ctx)).toMatchObject({ behavior: 'allow' })
+    expect(await can('mcp__tutti__passar_ao_time', { tipo: 'consulta', tarefa: 'x' }, ctx)).toMatchObject({ behavior: 'allow' })
+    expect(await can('ToolSearch', { query: 'select:mcp__tutti__passar_ao_time' }, ctx)).toMatchObject({ behavior: 'allow' })
+  })
+
+  it('não edita nem roda npm test: manda passar ao time', async () => {
+    const requestApproval = vi.fn(async () => true)
+    const can = makeCanUseTool(lead({ requestApproval, autonomy: () => 'autonomous' }))
+    for (const [t, input] of [['Edit', { file_path: cwd + '/a.ts' }], ['Write', { file_path: cwd + '/b.ts' }], ['Bash', { command: 'npm test' }], ['WebFetch', { url: 'https://x' }]] as const) {
+      const r = await can(t, input, ctx) as { behavior: string; message?: string }
+      expect(r.behavior).toBe('deny')
+      expect(r.message).toContain('passar_ao_time')
+    }
+    expect(requestApproval).not.toHaveBeenCalled()
+  })
+
+  it('escrita no Linear pede o OK mesmo no automático', async () => {
+    const asked: unknown[] = []
+    const can = makeCanUseTool(lead({ mcp: [LINEAR], autonomy: () => 'autonomous', requestApproval: async r => { asked.push(r); return false } }))
+    expect(await can('mcp__linear__get_issue', { id: 'DOKZ-1' }, ctx)).toMatchObject({ behavior: 'allow' })
+    expect(asked).toHaveLength(0)
+    expect(await can('mcp__linear__save_comment', { issueId: 'DOKZ-1', body: 'oi' }, ctx)).toMatchObject({ behavior: 'deny' })
+    expect(asked).toEqual([expect.objectContaining({ reason: 'mcp' })])
+  })
+
+  it('a ferramenta passar_ao_time está no servidor tutti', () => {
+    const o = buildClaudeOptions(lead({ mcp: [LINEAR] }), async () => ({ behavior: 'allow' }))
+    expect(o.mcpServers).toHaveProperty('tutti')
+    expect(o.mcpServers).toHaveProperty('linear')
+    expect(o).not.toHaveProperty('sandbox')
+    expect((o.systemPrompt as { append: string }).append).toContain('passar_ao_time')
+  })
+})
