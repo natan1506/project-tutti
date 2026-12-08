@@ -77,6 +77,20 @@ export function decide(call: ToolCall, projectDir: string, ctx: PolicyContext): 
   return ctx.level === 'autonomous' ? { decision: 'allow' } : ask('unknown')
 }
 
+/**
+ * Só lê (para o líder, desenho terminal-conversa §5): todo segmento é um comando de leitura (`ls`, `cat`, `grep`,
+ * `git log`…) com caminhos dentro do projeto, sem redirecionar para arquivo nem recursos de shell. `npm test` roda
+ * código, então não conta.
+ */
+export function isReadOnlyCommand(command: string, projectDir: string): boolean {
+  if (!command.trim() || hasShellMagic(command)) return false
+  return splitSegments(command).every(s => {
+    const tokens = tokenize(s)
+    const cmd = tokens[0]
+    return (READ_CMDS.has(cmd) || cmd === 'git' || cmd === 'cd') && classifySegment(tokens, projectDir) === 'allow'
+  })
+}
+
 export function isInside(projectDir: string, p: string): boolean {
   if (/^~[^/]/.test(p)) return false // ~usuario/… aponta para a home de outro usuário
   const abs = resolve(projectDir, p.replace(/^~(?=$|\/)/, homedir()))

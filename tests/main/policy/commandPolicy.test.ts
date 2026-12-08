@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { classifyToolCall, summarizeToolCall } from '../../../src/main/policy/commandPolicy'
+import { classifyToolCall, isReadOnlyCommand, summarizeToolCall } from '../../../src/main/policy/commandPolicy'
 
 const P = '/tmp/proj'
 const bash = (command: string) => ({ toolName: 'Bash', input: { command } })
@@ -63,5 +63,22 @@ describe('summarizeToolCall', () => {
   })
   it('mostra o nome para outras ferramentas', () => {
     expect(summarizeToolCall({ toolName: 'WebSearch', input: {} }, P)).toBe('WebSearch')
+  })
+})
+
+describe('isReadOnlyCommand', () => {
+  it('libera o que só lê dentro do projeto', () => {
+    expect(isReadOnlyCommand('git log -5 && ls src', P)).toBe(true)
+    expect(isReadOnlyCommand('grep -rn foo src | head', P)).toBe(true)
+  })
+
+  it('nega o que roda código, escreve ou sai do projeto', () => {
+    expect(isReadOnlyCommand('npm test', P)).toBe(false) // roda código
+    expect(isReadOnlyCommand('echo x > a.txt', P)).toBe(false) // escreve
+    expect(isReadOnlyCommand('find . -delete', P)).toBe(false)
+    expect(isReadOnlyCommand('cat /etc/hosts', P)).toBe(false) // fora do projeto
+    expect(isReadOnlyCommand('git commit -m x', P)).toBe(false)
+    expect(isReadOnlyCommand('mkdir -p web', P)).toBe(false)
+    expect(isReadOnlyCommand('ls $(rm -rf x)', P)).toBe(false)
   })
 })
