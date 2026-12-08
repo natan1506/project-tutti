@@ -7,5 +7,6 @@ const PIPE_CODES = new Set(['EPIPE', 'ECONNRESET', 'ERR_STREAM_DESTROYED'])
 export function pipeErrorNotice(e: unknown): string | null {
   const code = e instanceof Error ? (e as NodeJS.ErrnoException).code : undefined
   if (!code || !PIPE_CODES.has(code)) return null
-  return `Um processo de agente fechou antes de receber tudo (${(e as Error).message}). O pedido segue; se aquele passo falhar, ele avisa.`
+  const msg = (e as Error).message
+  return `Um processo de agente fechou antes de receber tudo (${msg.includes(code) ? msg : code}). O pedido segue; se aquele passo falhar, ele avisa.`
 }
