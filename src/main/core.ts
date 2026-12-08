@@ -108,6 +108,11 @@ export async function createCore(o: CoreOptions): Promise<Core> {
     sandboxAvailable: () => process.platform === 'darwin' && existsSync('/usr/bin/sandbox-exec'),
     onActivity: n => { restartOpencode.activity(n); o.onActivity?.(n) },
     mcpFor: (agent, mode, hasTuttiBrowser) => mcpForAgent(agent, usableMcps(), mcpOpts(mode, hasTuttiBrowser)),
+    // Líder do terminal: o trabalho vai ao time do perfil do pedido (no terminal, o Trabalho).
+    delegateFor: (runId, input, signal) => req => team.delegate(runId, {
+      projectPath: input.projectPath, conversationId: input.conversationId, prompt: input.prompt,
+      ...(input.profileId ? { profileId: input.profileId } : {}), ...(input.planOnly ? { planOnly: true } : {}),
+    }, signal, req),
   })
   // Skills (plano skills): quem cria roda numa pasta vazia do app, em consulta.
   const skillWork = join(o.dataDir, 'skill-work')

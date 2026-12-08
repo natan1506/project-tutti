@@ -21,7 +21,7 @@ class FakeAdapter implements AgentAdapter {
   run(opts: AdapterRunOptions) { this.seen = opts; this.calls.push(opts); return this.script(opts) }
 }
 
-async function setup(script: Script, { git = true, toolReady, radar = false, all = false, keyReady, mcpFor }: { git?: boolean; toolReady?: (t: ToolKind) => Promise<boolean>; radar?: boolean; all?: boolean; keyReady?: (p: ProviderId) => boolean; mcpFor?: RunDeps['mcpFor'] } = {}) {
+async function setup(script: Script, { git = true, toolReady, radar = false, all = false, keyReady, mcpFor, delegateFor }: { git?: boolean; toolReady?: (t: ToolKind) => Promise<boolean>; radar?: boolean; all?: boolean; keyReady?: (p: ProviderId) => boolean; mcpFor?: RunDeps['mcpFor']; delegateFor?: RunDeps['delegateFor'] } = {}) {
   const dir = mkdtempSync(join(tmpdir(), 'run-'))
   if (git) {
     await runGit(dir, ['init', '-q'])
@@ -35,7 +35,7 @@ async function setup(script: Script, { git = true, toolReady, radar = false, all
   const fake = new FakeAdapter(script)
   const svc = new RunService({
     store, adapters: { claude: fake, codex: all ? fake : undefined, gemini: radar || all ? fake : undefined, opencode: all ? fake : undefined },
-    emit: (_id, ev) => emitted.push(ev), homeDir: home, toolReady, keyReady, skillPluginDir: id => join(home, 'plugins', id), mcpFor,
+    emit: (_id, ev) => emitted.push(ev), homeDir: home, toolReady, keyReady, skillPluginDir: id => join(home, 'plugins', id), mcpFor, delegateFor,
   })
   const start = (prompt = 'faz') => svc.start({ projectPath: dir, conversationId: conv.id, agentId: 'forja', prompt })
   // Espera o agente ser chamado (o ponto de restauração usa git e pode passar de 300 ms numa máquina carregada).
@@ -46,6 +46,21 @@ const types = (evs: RunEvent[]) => evs.map(e => e.type)
 const waitFor = async (cond: () => boolean) => { for (let i = 0; i < 200 && !cond(); i++) await new Promise(r => setTimeout(r, 10)) }
 
 describe('RunService', () => {
+  it('pedido do líder recebe a ferramenta de passar ao time e os passos viram filhos', async () => {
+    const asked: string[] = []
+    const { conv, dir, emitted, fake, svc } = await setup(async function* (o) {
+      const answer = await o.delegate!({ tipo: 'consulta', tarefa: 'liste' })
+      yield { type: 'text', text: answer }
+      yield { type: 'done', sessionId: 's1' }
+    }, { delegateFor: (runId, input) => async req => { asked.push(`${runId === undefined ? '' : 'run'}:${input.mode}:${req.tarefa}`); return 'resposta do time' } })
+    const runId = await svc.start({ projectPath: dir, conversationId: conv.id, agentId: 'bussola', prompt: 'o que tem?', mode: 'lead' })
+    await svc.whenFinished(runId)
+    expect(fake.seen?.mode).toBe('lead')
+    expect(asked).toEqual(['run:lead:liste'])
+    expect(emitted).toContainEqual({ type: 'text', text: 'resposta do time' })
+    expect(fake.seen?.sandbox).toBeFalsy()
+  })
+
   it('caminho feliz: eventos em ordem, diff, sessão e refs', async () => {
     const { dir, store, conv, emitted, svc, start } = await setup(async function* (o) {
       yield { type: 'text', text: 'oi' }

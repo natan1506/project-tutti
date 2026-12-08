@@ -11,6 +11,7 @@ import { DEFAULT_AUTONOMY, type ApprovalReason, type AutonomyLevel } from '@shar
 import type { BrowserService } from '../browser/browserService'
 import type { StartRunInput } from '@shared/models'
 import type { AdapterRunOptions, AgentAdapter } from '../adapters/types'
+import type { Delegate } from '../team/agentCalls'
 import { diffBetween, patchBetween, snapshot, undo, type UndoResult } from '../git/checkpoint'
 import { isGitRepo, runGit } from '../git/git'
 import { tryLock, unlock, waitLock } from './projectLock'
@@ -49,6 +50,8 @@ interface Deps {
   browser?: BrowserService
   /** Quantos pedidos estão ativos (rodando ou na fila), a cada mudança: liga o botão Parar tudo. */
   onActivity?: (active: number) => void
+  /** "Passar ao time" do pedido do líder (desenho terminal-conversa §3.1); os passos viram filhos de `runId`. */
+  delegateFor?: (runId: string, input: StartRunInput, signal: AbortSignal) => Delegate
 }
 
 /** Assinatura do agente para retomar sessão: trocar transporte ou modelo começa sessão nova (spec custos-e-perfis §6). */
@@ -472,12 +475,14 @@ export class RunService {
       // Autonomia (design §4): lida a cada permissão; o sandbox do Sozinho é decidido no começo do pedido, só para Claude CLI.
       const autonomy = (): AutonomyLevel => this.deps.autonomyFor?.(input.projectPath) ?? DEFAULT_AUTONOMY
       const claudeCli = agent.transport.kind === 'cli' && agent.tool === 'claude'
-      const wantsSandbox = input.mode !== 'consult' && claudeCli && autonomy() === 'autonomous'
+      // O líder só lê: sem sandbox (não roda nada que mude) e sem navegador.
+      const lead = input.mode === 'lead'
+      const wantsSandbox = input.mode !== 'consult' && !lead && claudeCli && autonomy() === 'autonomous'
       const sandbox = wantsSandbox && (this.deps.sandboxAvailable?.() ?? true)
       if (wantsSandbox && !sandbox) this.record(runId, { type: 'notice', text: 'Sozinho indisponível: usando Aceitar edições.' })
       // MCPs (spec mcps §3): preparados neste pedido; os arquivos de segredo do lançador somem no fim.
       const mcpMode = input.mode === 'consult' ? 'consult' : 'work'
-      const agentMcps = this.deps.mcpFor?.(agent, mcpMode, claudeCli && mcpMode === 'work' && !!this.deps.browser) ?? []
+      const agentMcps = this.deps.mcpFor?.(agent, mcpMode, claudeCli && mcpMode === 'work' && !lead && !!this.deps.browser) ?? []
       if (agentMcps.length) {
         mcpDir = mkdtempSync(join(tmpdir(), 'tutti-mcp-'))
         resolved = resolveMcps(agentMcps, mcpDir)
@@ -505,7 +510,8 @@ export class RunService {
           ...(input.write && input.parentRunId ? { write: true } : {}),
           ...(resolved?.list.length ? { mcp: resolved.list } : {}),
           requestApproval: this.requestApproval(runId, signal), askUser: this.askUser(runId, signal), ...(skillPlugin ? { skillPlugin } : {}),
-          autonomy, ...(sandbox ? { sandbox } : {}), ...(claudeCli && input.mode !== 'consult' && this.deps.browser ? { browser: this.deps.browser } : {}),
+          autonomy, ...(sandbox ? { sandbox } : {}), ...(claudeCli && input.mode !== 'consult' && !lead && this.deps.browser ? { browser: this.deps.browser } : {}),
+          ...(lead && this.deps.delegateFor ? { delegate: this.deps.delegateFor(runId, input, signal) } : {}),
           ...(input.mode !== 'consult' && consultable.length ? { askAgent: this.askAgent(runId, agent.id, input.projectPath, signal), consultable } : {}),
         })
         try {

@@ -18,7 +18,9 @@ export type UndoResult = { ok: true } | { ok: false; conflicts: string[] }
 export interface StartRunInput {
   projectPath: string; conversationId: string; agentId: AgentId; prompt: string
   /** Só runs-filhos de um pedido de time. */
-  parentRunId?: string; model?: string; mode?: 'work' | 'consult'
+  parentRunId?: string; model?: string; mode?: 'work' | 'consult' | 'lead'
+  /** Pedido do líder (terminal): perfil do time que recebe o trabalho e se está no modo só plano. */
+  profileId?: string; planOnly?: boolean
   /** Passo da esteira: Codex escreve na pasta do projeto (sem rede). Só em `startChild`. */
   write?: boolean
 }
