@@ -62,9 +62,24 @@ O comando `tutti` abre o mesmo time dentro do terminal, no repositório em que v
 
 A ideia é **dividir o trabalho para o limite do Claude durar a semana**. O Claude pensa e revisa; o Codex e o opencode fazem o trabalho pesado com os limites deles.
 
+### Conversa com o líder
+
+No terminal você conversa com **um líder**, a **Bússola (Claude)**, numa conversa contínua, como no Claude Code: manda o card, responde perguntas e diz "continue" para ela retomar de onde parou (inclusive um pedido que parou com erro). O terminal sempre usa o time do perfil **Trabalho**; os outros perfis ficam no app.
+
+- **O líder só lê:** arquivos do projeto, comandos de leitura (`git log`, `ls`, `grep`…) e os MCPs em modo leitura (como o card do Linear). Ele não edita arquivo nem roda comando que muda algo.
+- **Para trabalhar, passa ao time**, escolhendo o tipo:
+  - **mudança:** Forja implementa, Lupa confere, o Tutti roda o comando de verificação e o líder revisa o relatório;
+  - **mudança pequena:** só a Forja, para ajustes curtos;
+  - **consulta:** a Forja busca e responde (ex.: listar os cards de uma coluna), sem mudar nada.
+- **Escrever no Linear** (comentário, mudar coluna) é só do líder e **sempre com o seu OK**, inclusive no modo automático: ele mostra o texto exato antes de enviar. O time só lê o Linear.
+- **Mensagem enviada com o time trabalhando** entra na fila (`Na fila: …`) e vai quando o passo atual termina, na ordem.
+- **Modos (Shift+Tab):** *pedir permissão* (o líder pede o seu OK antes de passar uma mudança ao time), *automático* e *só plano* (o líder nunca passa mudança ao time).
+- **Líder sem limite ou fora do ar:** o pedido segue pela esteira (abaixo), e uma linha cinza diz por quê.
+- **Versão nova instalada** com o terminal aberto: uma linha avisa para fechar e abrir o `tutti`.
+
 ### A esteira
 
-Com o perfil **Trabalho** (criado na primeira vez que o app ou o terminal abre), cada pedido segue sempre o mesmo caminho:
+Quando o líder não pode conversar (sem limite ou fora do ar), cada pedido segue este caminho:
 
 1. **Bússola (Claude), cérebro:** lê o pedido e escreve exatamente o que fazer, com um critério de pronto que dá para conferir.
 2. **Você aprova o plano** (nos níveis de autonomia que pedem aprovação; no "sozinho", segue direto).
@@ -101,7 +116,7 @@ Na esteira, o Codex escreve **só dentro da pasta do projeto e sem internet** (c
 
 | Comando | O que faz |
 |---|---|
-| `/config` | Escolher quem é cérebro, executor, tester e reserva; autonomia e voltas (também direto: `/config executor Curinga`) |
+| `/config` | Escolher quem é líder, executor, tester e reserva; autonomia e voltas (também direto: `/config executor Curinga`) |
 | `/agents` | O time do perfil: IA, modelo, papel e uso de cada um |
 | `/mcp` | MCPs instalados: ligar/desligar, importar do Claude Code (`i`) e `/mcp add nome comando…` |
 | `/usage` | Quanto cada agente gastou nesta conversa e quando cada limite volta |
@@ -223,6 +238,7 @@ Um MCP dá ferramentas externas aos agentes (ler um card no Linear, consultar um
 | opencode e APIs | só as de leitura | nunca |
 | Antigravity | sem MCP (o `agy` não aceita MCP por sessão sem mexer na config global dele) | nunca |
 | Cérebro da esteira | só as de leitura (lê o card do Linear e usa os critérios de aceite no plano) | nunca |
+| Líder do terminal | livres | só em MCP marcado "pode escrever", e **cada uso pede o seu OK** (até no automático) |
 
 Segredos de MCP ficam no Keychain e nunca aparecem na linha de comando: o Tutti inicia o MCP por um lançador que lê o segredo de um arquivo temporário e o apaga. No terminal, que não lê o Keychain do app, MCP com segredo fica disponível só pelo app.
 
@@ -436,6 +452,7 @@ Cada ferramenta tem um **adaptador** com a mesma interface (`run(opts) → event
 - `docs/superpowers/specs/2026-11-01-custos-e-perfis-design.md`: uso, limites e perfis.
 - `docs/superpowers/specs/2026-11-09-tutti-terminal-design.md`: o terminal e a esteira.
 - `docs/superpowers/specs/2026-11-09-mcps-design.md`: MCPs no Tutti.
+- `docs/superpowers/specs/2026-12-08-terminal-conversa-design.md`: o terminal em conversa com o líder (e a cadeia de reserva, no plano 2).
 - `docs/superpowers/plans/`: o plano de cada fase.
 - `docs/mockups/`: mockup aprovado da tela principal.
 
