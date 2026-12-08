@@ -63,6 +63,9 @@ describe('mapCodexEvent', () => {
   it('ferramenta de MCP vira passo com o nome mcp__servidor__ferramenta (a tela resume "usou linear N vezes")', () => {
     expect(mapCodexEvent(ev({ type: 'item.started', item: { id: 'i', type: 'mcp_tool_call', server: 'linear', tool: 'list_issues', arguments: {}, status: 'in_progress' } }), cwd, {}))
       .toEqual([{ type: 'tool', name: 'mcp__linear__list_issues', summary: 'linear: list_issues' }])
+    // MCP do Tutti chega ao Codex como tutti_<nome>; na tela volta a ser o nome dele.
+    expect(mapCodexEvent(ev({ type: 'item.started', item: { id: 'i', type: 'mcp_tool_call', server: 'tutti_linear', tool: 'get_issue', arguments: {}, status: 'in_progress' } }), cwd, {}))
+      .toEqual([{ type: 'tool', name: 'mcp__linear__get_issue', summary: 'linear: get_issue' }])
   })
   it('comando concluído não duplica o passo', () => {
     expect(mapCodexEvent(ev({ type: 'item.completed', item: { id: 'i', type: 'command_execution', command: 'ls', status: 'completed' } }), cwd, {})).toEqual([])
@@ -130,13 +133,16 @@ describe('MCPs no Codex', () => {
   // que o Codex nega sozinho (approval_policy "never").
   it('só as ferramentas de leitura rodam: o resto pede aprovação, que o Codex nega sozinho; sem MCP, nenhum', () => {
     expect(buildCodexConfig(opts())).toEqual({ mcp_servers: {} })
-    expect(buildCodexConfig(opts({ mcp: [MCP] }))).toEqual({ mcp_servers: { fake: {
+    expect(buildCodexConfig(opts({ mcp: [MCP] }))).toEqual({ mcp_servers: { tutti_fake: {
       command: '/usr/bin/node', args: ['/x/tutti-mcp-launch.cjs', '/x/mcp-1.json'], env: { ELECTRON_RUN_AS_NODE: '1' },
       required: true, startup_timeout_sec: 60, default_tools_approval_mode: 'prompt', tools: { get_thing: { approval_mode: 'approve' } },
     } } })
   })
+  it('MCP do Tutti não colide com o do config.toml do Codex de mesmo nome (url × command)', () => {
+    expect(Object.keys(buildCodexConfig(opts({ mcp: [{ ...MCP, nome: 'linear' }] })).mcp_servers)).toEqual(['tutti_linear'])
+  })
   it('MCP por URL vira url', () => {
     const http = { ...MCP, launch: { kind: 'http' as const, url: 'https://mcp.x/mcp' } }
-    expect(buildCodexConfig(opts({ mcp: [http] })).mcp_servers.fake).toEqual({ url: 'https://mcp.x/mcp', required: true, startup_timeout_sec: 60, default_tools_approval_mode: 'prompt', tools: { get_thing: { approval_mode: 'approve' } } })
+    expect(buildCodexConfig(opts({ mcp: [http] })).mcp_servers.tutti_fake).toEqual({ url: 'https://mcp.x/mcp', required: true, startup_timeout_sec: 60, default_tools_approval_mode: 'prompt', tools: { get_thing: { approval_mode: 'approve' } } })
   })
 })

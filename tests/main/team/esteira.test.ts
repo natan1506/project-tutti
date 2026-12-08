@@ -139,7 +139,7 @@ describe('esteira', () => {
     const id = await t.start()
     await t.team.whenFinished(id)
     expect(t.childAgents(id)).toEqual(['tf'])
-    expect(t.events(id)).toContainEqual({ type: 'text', text: 'Parei porque o Forja falhou.' })
+    expect(t.events(id)).toContainEqual({ type: 'text', text: 'Parei porque o Forja falhou: quebrou' })
     expect(t.events(id).at(-1)).toEqual({ type: 'run_finished', status: 'error' })
   })
 

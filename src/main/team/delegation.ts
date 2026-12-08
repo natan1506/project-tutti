@@ -61,7 +61,11 @@ export function makeTeamSteps(ctx: TeamStepsCtx) {
     const run = store.getRun(final)
     const agentId = (run?.agentId ?? pick.id) as AgentId
     const nome = getAgent(agentId).nome
-    if (run?.status === 'error') return { stop: 'error', reason: `Parei porque o ${nome} falhou.` }
+    if (run?.status === 'error') {
+      // O erro de verdade volta para quem decide (o líder ou o Natan na tela), não só "falhou".
+      const err = store.listEvents(final).flatMap(ev => (ev.type === 'error' ? [ev.message.trim()] : [])).at(-1)
+      return { stop: 'error', reason: `Parei porque o ${nome} falhou${err ? `: ${err.slice(0, 600)}` : '.'}` }
+    }
     if (run?.status === 'cancelled') return { stop: 'cancelled', reason: `Parei porque o passo do ${nome} foi cancelado.` }
     const texts = store.listEvents(final).flatMap(ev => (ev.type === 'text' ? [ev.text] : []))
     return { text: childText(texts), last: texts.at(-1) ?? '', agentId }

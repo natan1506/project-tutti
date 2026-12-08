@@ -29,10 +29,17 @@ export function buildCodexThreadOptions(opts: AdapterRunOptions): ThreadOptions 
  * - Só as ferramentas de leitura rodam: toda ferramenta pede aprovação — que o Codex nega sozinho, porque roda com
  *   approval_policy "never" — e só as de leitura vêm pré-aprovadas.
  */
+/**
+ * Prefixo dos MCPs do Tutti no Codex: o `--config mcp_servers.<nome>` se mistura com o servidor de mesmo nome do
+ * config.toml da pessoa; um `linear` por `url` lá e por `command` aqui faz o Codex nem abrir ("url is not supported
+ * for stdio", visto em 2026-12-08).
+ */
+export const TUTTI_MCP_PREFIX = 'tutti_'
+
 export function buildCodexConfig(opts: AdapterRunOptions): { mcp_servers: Record<string, Record<string, unknown>> } {
   const list = opts.mode === 'consult' ? [] : opts.mcp ?? []
   const access = (read: string[]) => ({ required: true, startup_timeout_sec: 60, default_tools_approval_mode: 'prompt', tools: Object.fromEntries(read.map(n => [n, { approval_mode: 'approve' }])) })
-  return { mcp_servers: Object.fromEntries(list.map(m => [m.nome, m.launch.kind === 'http'
+  return { mcp_servers: Object.fromEntries(list.map(m => [`${TUTTI_MCP_PREFIX}${m.nome}`, m.launch.kind === 'http'
     ? { url: m.launch.url, ...access(m.read) }
     : { command: m.launch.command, args: m.launch.args, env: m.launch.env, ...access(m.read) }])) }
 }
@@ -52,7 +59,10 @@ export function mapCodexEvent(ev: ThreadEvent, cwd: string, state: { threadId?: 
       state.threadId = ev.thread_id
       return []
     case 'item.started':
-      if (ev.item.type === 'mcp_tool_call') return [{ type: 'tool', name: `mcp__${ev.item.server}__${ev.item.tool}`, summary: `${ev.item.server}: ${ev.item.tool}` }]
+      if (ev.item.type === 'mcp_tool_call') {
+        const server = ev.item.server.startsWith(TUTTI_MCP_PREFIX) ? ev.item.server.slice(TUTTI_MCP_PREFIX.length) : ev.item.server
+        return [{ type: 'tool', name: `mcp__${server}__${ev.item.tool}`, summary: `${server}: ${ev.item.tool}` }]
+      }
       return ev.item.type === 'command_execution' ? [{ type: 'tool', name: 'Shell', summary: unwrapShell(ev.item.command) }] : []
     case 'item.completed':
       if (ev.item.type === 'agent_message') return [{ type: 'text', text: ev.item.text }]

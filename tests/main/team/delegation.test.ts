@@ -25,8 +25,10 @@ registerAgents(resolveAgentDefs(PROFILE))
 
 class Fake implements AgentAdapter {
   calls: AdapterRunOptions[] = []
+  fail = false
   async *run(o: AdapterRunOptions): AsyncGenerator<AgentEvent> {
     this.calls.push(o)
+    if (this.fail) { yield { type: 'error', message: 'Codex Exec exited with code 1: Error loading config.toml' }; return }
     if (o.agent.id === 'tf' || o.agent.id === 'tc') {
       mkdirSync(o.cwd, { recursive: true })
       writeFileSync(join(o.cwd, 'soma.js'), `// ${this.calls.length}\n`)
@@ -38,13 +40,14 @@ class Fake implements AgentAdapter {
 
 const noBrain = {} as Brain
 
-async function setup(o: { ready?: (t: ToolKind, id?: string) => boolean; autonomy?: AutonomyLevel; approve?: boolean } = {}) {
+async function setup(o: { ready?: (t: ToolKind, id?: string) => boolean; autonomy?: AutonomyLevel; approve?: boolean; fail?: boolean } = {}) {
   const dir = mkdtempSync(join(tmpdir(), 'deleg-'))
   await runGit(dir, ['init', '-q']); writeFileSync(join(dir, 'README.md'), 'x\n')
   const store = openStore(':memory:')
   const conv = store.createConversation(store.upsertProject(dir).id, 't')
   const emitted: { runId: string; ev: RunEvent }[] = []
   const fake = new Fake()
+  fake.fail = !!o.fail
   const adapters = { claude: fake, codex: fake, gemini: fake, opencode: fake }
   const toolReady = async (t: ToolKind) => o.ready?.(t) ?? true
   const runs = new RunService({ store, adapters, emit: (runId, ev) => emitted.push({ runId, ev }), homeDir: mkdtempSync(join(tmpdir(), 'h-')), toolReady, autonomyFor: () => o.autonomy ?? 'autonomous' })
@@ -91,6 +94,11 @@ describe('passar ao time', () => {
     const t = await setup({ autonomy: 'ask_all', approve: false })
     expect(await t.delegate({ tipo: 'pequena', tarefa: 'ajuste uma linha' })).toBe('O Natan não aprovou passar isto ao time.')
     expect(t.childAgents()).toEqual([])
+  })
+
+  it('passo que falha devolve ao líder o erro de verdade', async () => {
+    const t = await setup({ fail: true })
+    expect(await t.delegate({ tipo: 'pequena', tarefa: 'ajuste' })).toBe('Parei porque o Forja falhou: Codex Exec exited with code 1: Error loading config.toml')
   })
 
   it('executor indisponível cai na reserva', async () => {
