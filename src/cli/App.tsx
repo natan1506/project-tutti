@@ -402,7 +402,7 @@ function PanelView({ panel, session, width }: { panel: Panel; session: SessionVi
   if (panel.kind === 'agents') {
     const rows = session.agentsView()
     return (
-      <Frame title="Time do perfil" width={width} footer="Esc ou Enter fecha  ·  /config muda os papéis">
+      <Frame title="Time" width={width} footer="Esc ou Enter fecha  ·  /config muda os papéis">
         <Text color={MUTED}>{`  ${pad('Agente', 10)}${pad('IA', 13)}${pad('Modelo', 22)}${pad('Papel', 17)}Uso`}</Text>
         {rows.map(a => (
           <Text key={a.nome} wrap="truncate">{'  '}<Text bold>{pad(a.nome, 10)}</Text>{pad(a.ia, 13)}<Text color={MUTED}>{pad(a.modelo, 22)}</Text>{pad(a.papel, 17)}{a.uso}</Text>

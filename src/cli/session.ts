@@ -8,6 +8,7 @@ import type { Project } from '@shared/models'
 import type { EsteiraRole, Profile } from '@shared/profiles'
 import type { UsageSnapshot, UsageSource } from '@shared/usage'
 import type { Core } from '../main/core'
+import { brainOut, quando } from '../main/team/esteira'
 import { isGitRepo, runGit } from '../main/git/git'
 import type { Command, ConfigKey } from './commands'
 import { bannerLines } from './banner'
@@ -65,14 +66,14 @@ export interface SessionView {
 
 const ROW_HINT: Record<ConfigKey, string> = {
   perfil: 'Qual time este projeto usa',
-  cerebro: 'Planeja o pedido e revisa o resultado',
+  cerebro: 'Conversa com você e coordena o time',
   executor: 'Implementa a tarefa que o cérebro escreveu',
   tester: 'Roda os testes e confere o critério de pronto',
   reserva: 'Assume quando o executor ou o tester não está disponível',
   autonomia: 'Quando o time para e pede a sua aprovação',
   voltas: 'Quantas vezes o cérebro pode devolver ao executor',
 }
-const ROW_LABEL: Record<ConfigKey, string> = { perfil: 'Perfil', cerebro: 'Cérebro', executor: 'Executor', tester: 'Tester', reserva: 'Reserva', autonomia: 'Autonomia', voltas: 'Voltas' }
+const ROW_LABEL: Record<ConfigKey, string> = { perfil: 'Perfil', cerebro: 'Líder', executor: 'Executor', tester: 'Tester', reserva: 'Reserva', autonomia: 'Autonomia', voltas: 'Voltas' }
 const AUTONOMY_HINT: Record<string, string> = {
   ask_all: 'pede aprovação para tudo, inclusive o plano',
   accept_edits: 'você aprova o plano; edições no projeto seguem',
@@ -80,7 +81,7 @@ const AUTONOMY_HINT: Record<string, string> = {
 }
 
 const ROLES: EsteiraRole[] = ['cerebro', 'executor', 'tester', 'reserva']
-const ROLE_NAME: Record<EsteiraRole, string> = { cerebro: 'cérebro', executor: 'executor', tester: 'tester', reserva: 'reserva' }
+const ROLE_NAME: Record<EsteiraRole, string> = { cerebro: 'líder', executor: 'executor', tester: 'tester', reserva: 'reserva' }
 const TOOL_NAME: Record<ToolKind, string> = { claude: 'Claude', codex: 'Codex', gemini: 'Antigravity', opencode: 'opencode' }
 const MAX_LINES = 500
 /** Eventos do pedido que abrem um bloco novo na conversa. */
@@ -97,6 +98,10 @@ export class Session implements SessionView {
   private snap: UsageSnapshot
   private lastPlan = ''
   private act: Activity | null = null
+  /** Pedido de topo que este terminal mandou e ainda roda (o líder ou a esteira); `''` = começando. */
+  private busy: string | null = null
+  /** Mensagens digitadas enquanto o pedido roda: vão uma por vez, na ordem (desenho terminal-conversa §3.3). */
+  private queue: string[] = []
 
   /**
    * Abre na raiz do repositório quando `cwd` está dentro de um: o projeto (e a trava entre app e terminal)
@@ -124,10 +129,6 @@ export class Session implements SessionView {
 
   constructor(private core: Core, readonly cwd: string, private version = '') {
     this.project = core.store.upsertProject(cwd)
-    // Terminal é para a esteira: projeto sem perfil escolhido abre no Trabalho.
-    const chosen = core.store.getSetting<string>(`profile:${this.project.id}`)
-    const trabalho = core.profiles.all().find(p => p.esteira && p.nome === 'Trabalho')
-    if (!chosen && trabalho) core.profiles.setActive(this.project.id, trabalho.id)
     // Cada vez que abre começa zerado (como o Claude Code); a conversa anterior fica no /history.
     // Reaproveita a última se ela ainda está vazia, para abrir e fechar não encher o histórico.
     const last = core.store.listConversations(this.project.id)[0]
@@ -138,7 +139,16 @@ export class Session implements SessionView {
 
   // ——— leitura ———
 
-  header(): string { return `Tutti · ${basename(this.cwd)}` }
+  header(): string {
+    const lider = this.leader()
+    return `Tutti · ${basename(this.cwd)}${lider ? ` · líder ${lider.nome}` : ''}`
+  }
+
+  /** Quem conversa com o Natan: o cérebro da esteira do Trabalho. */
+  private leader() {
+    const id = this.profile().esteira?.cerebro
+    return id ? getAgent(id as AgentId) : null
+  }
   lines(): Line[] { return this.out }
   pending(): Pending | null { return this.waiting }
   activity(): Activity | null { return this.act }
@@ -172,11 +182,12 @@ export class Session implements SessionView {
       return
     }
     switch (ev.type) {
-      case 'team_started': case 'run_started': this.doing(`${cerebro} pensando no plano`); break
-      case 'queued': this.doing(ev.position > 0 ? `Na fila (posição ${ev.position})` : `${cerebro} pensando no plano`); break
+      case 'team_started': this.doing(`${cerebro} pensando no plano`); break
+      case 'run_started': this.doing(`${cerebro} pensando`); break
+      case 'queued': this.doing(ev.position > 0 ? `Na fila (posição ${ev.position})` : `${cerebro} pensando`); break
       case 'esteira_plan': this.doing('Repassando a tarefa'); break
       case 'child_started': {
-        const verb: Record<string, string> = { executor: 'executando a tarefa', tester: 'testando', reserva: 'executando a tarefa', 'cérebro': 'revisando' }
+        const verb: Record<string, string> = { executor: 'executando a tarefa', tester: 'testando', reserva: 'executando a tarefa', 'líder': 'conferindo' }
         this.doing(`${getAgent(ev.agentId).nome} ${verb[this.roleOf(ev.agentId)] ?? 'trabalhando'}`)
         break
       }
@@ -187,7 +198,11 @@ export class Session implements SessionView {
     }
   }
   usage(): UsageSnapshot { return this.snap }
-  profile(): Profile { return this.core.profiles.activeFor(this.project.id) }
+  /** O terminal sempre usa o time do Trabalho; perfis ficam no app (desenho terminal-conversa §3.4). */
+  profile(): Profile {
+    const all = this.core.profiles.all()
+    return all.find(p => p.esteira && p.nome === 'Trabalho') ?? all.find(p => p.esteira) ?? this.core.profiles.activeFor(this.project.id)
+  }
   profileName(): string { return this.profile().nome }
 
   esteiraAgents(): { nome: string; tool: UsageSource }[] {
@@ -213,6 +228,8 @@ export class Session implements SessionView {
   }
 
   onEvent(runId: string, ev: RunEvent): void {
+    // O pedido que este terminal mandou acabou (mesmo numa conversa que já não está na tela): manda o próximo da fila.
+    if (ev.type === 'run_finished' && runId === this.busy) this.next()
     if (this.core.store.getRun(runId)?.conversationId !== this.conversationId) return
     const run = this.core.store.getRun(runId)!
     if (ev.type === 'esteira_plan') this.lastPlan = `Plano: ${ev.plan.tarefa} · Pronto quando: ${ev.plan.pronto}`
@@ -324,22 +341,63 @@ export class Session implements SessionView {
     if (!text) return {}
     // Sem git, a pasta pessoal ou a raiz dariam escrita ao executor em tudo, sem ponto de restauração.
     if ([homedir(), '/'].some(p => realpathSync(p) === this.cwd)) return { message: 'Abra o tutti dentro da pasta de um projeto (não na pasta pessoal nem na raiz).' }
+    if (this.busy !== null) {
+      this.queue.push(text)
+      const first = text.trim().split('\n')[0]
+      this.say(`Na fila: ${first.length > 100 ? `${first.slice(0, 99)}…` : first}`, 'gray')
+      return {}
+    }
+    return this.dispatch(text)
+  }
+
+  /** O pedido acabou: libera e manda a próxima mensagem da fila, se houver. */
+  private next(): void {
+    this.busy = null
+    const text = this.queue.shift()
+    if (text === undefined) return
+    void this.dispatch(text).then(r => { if (r.message) this.reply(r.message) })
+  }
+
+  /**
+   * Manda a mensagem ao líder, na mesma conversa (ele retoma a própria sessão, então "continue" continua). Líder sem
+   * limite ou fora do ar: segue pela esteira, que troca o cérebro sozinha, avisando.
+   */
+  private async dispatch(text: string): Promise<RunResult> {
+    this.busy = ''
     this.core.profiles.reload()
     const profile = this.profile()
-    if (!profile.esteira) return { message: `Este projeto usa o perfil ${profile.nome}, sem esteira. Use /config perfil Trabalho.` }
+    const lider = this.leader()
+    if (!profile.esteira || !lider) { this.busy = null; return { message: 'Nenhum perfil com time (esteira) para o terminal usar.' } }
     this.space()
     this.push(promptLine(text))
-    this.doing(`${getAgent(profile.esteira.cerebro as AgentId).nome} pensando no plano`)
+    this.doing(`${lider.nome} pensando`)
+    const planOnly = this.mode() === 'plan'
+    const base = { projectPath: this.cwd, conversationId: this.conversationId, prompt: text, profileId: profile.id, ...(planOnly ? { planOnly } : {}) }
+    const why = await this.leaderBlocked(lider)
     try {
-      await this.core.team.start({ projectPath: this.cwd, conversationId: this.conversationId, prompt: text, profileId: profile.id, planOnly: this.mode() === 'plan' })
+      if (!why) {
+        this.busy = await this.core.runs.start({ ...base, agentId: lider.id, mode: 'lead' })
+        return {}
+      }
+      this.say(`${lider.nome} indisponível (${why}) — seguindo pela esteira`, 'gray')
+      this.busy = await this.core.team.start(base)
       return {}
     } catch (e) {
       this.act = null
       const code = e instanceof Error ? e.message : String(e)
-      const cerebro = getAgent(profile.esteira.cerebro as AgentId)
-      if (code === 'TOOL_UNAVAILABLE') return { message: `${cerebro.nome} (${TOOL_NAME[cerebro.tool]}) não está pronto: confira se está instalado e logado.` }
+      this.next()
+      if (code === 'TOOL_UNAVAILABLE') return { message: `${lider.nome} (${TOOL_NAME[lider.tool]}) e o time não estão prontos: confira se estão instalados e logados (/doctor).` }
       return { message: `Não consegui começar: ${code}` }
     }
+  }
+
+  /** Por que o líder não pode conversar agora (null = pode). Neste plano, só o Claude conduz a conversa. */
+  private async leaderBlocked(lider: ReturnType<typeof getAgent>): Promise<string | null> {
+    if (lider.transport.kind !== 'cli' || lider.tool !== 'claude') return 'só o Claude conduz a conversa por enquanto'
+    const out = brainOut(this.core.store.latestLimits(), lider.tool, Date.now())
+    if (out.out) return `sem limite${out.until ? ` até ${quando(out.until)}` : ''}`
+    const a = await this.core.runs.availability(lider.id)
+    return a.ok ? null : a.hint || 'não está pronto'
   }
 
   private history(index?: number): RunResult {
@@ -406,10 +464,7 @@ export class Session implements SessionView {
       return { value: a.id, label: d.nome, hint: d.transport.kind === 'api' ? 'API' : TOOL_NAME[d.tool] }
     }
     const nomeDe = (id?: string) => (id ? getAgent(id as AgentId).nome : '—')
-    const rows: ConfigRow[] = [{
-      key: 'perfil', label: ROW_LABEL.perfil, value: p.nome, hint: ROW_HINT.perfil,
-      options: this.core.profiles.all().map(x => ({ value: x.id, label: x.nome, hint: x.esteira ? 'com esteira' : 'sem esteira' })),
-    }]
+    const rows: ConfigRow[] = []
     if (e) {
       for (const r of ROLES) {
         const opts = p.agents.filter(a => r === 'cerebro' || !a.readOnly).map(agentOpt)
@@ -526,19 +581,13 @@ export class Session implements SessionView {
   private config(key?: ConfigKey, value?: string): RunResult {
     const p = this.profile()
     if (!key) return { panel: 'config' }
+    if (key === 'perfil') return { message: 'No terminal o time é sempre o Trabalho; perfis ficam no app.' }
     if (!value) return { message: `Use /config ${key} <valor>.` }
     if (key === 'autonomia') {
       if (!isAutonomyLevel(value)) return { message: `Autonomia: use ${AUTONOMY_LEVELS.join(', ')}.` }
       this.core.store.setSetting(`autonomy:${this.cwd}`, value)
       this.changed()
       return { message: `Autonomia: ${AUTONOMY_LABEL[value]} (${AUTONOMY_HINT[value]}).` }
-    }
-    if (key === 'perfil') {
-      const found = this.core.profiles.all().find(x => x.id === value || x.nome.toLowerCase() === value.toLowerCase())
-      if (!found) return { message: `Não achei o perfil ${value}.` }
-      this.core.profiles.setActive(this.project.id, found.id)
-      this.changed()
-      return { message: `Perfil: ${found.nome}.` }
     }
     if (!p.esteira) return { message: `O perfil ${p.nome} não tem esteira.` }
     if (p.builtin) return { message: `O perfil ${p.nome} não pode ser editado.` }

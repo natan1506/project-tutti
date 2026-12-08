@@ -32,6 +32,6 @@ describe('tela de entrada', () => {
   })
   it('sem esteira, diz como ligar', () => {
     const t = bannerLines({ version: '0.7.0', project: 'x', team: [] }).map(l => l.text).join('\n')
-    expect(t).toContain('/config perfil Trabalho')
+    expect(t).toContain('perfil Trabalho no app')
   })
 })

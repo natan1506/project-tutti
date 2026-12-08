@@ -79,7 +79,7 @@ export function bannerLines(o: { version: string; project: string; team: { nome:
   })
   const team = o.team.length
     ? o.team.map(a => lineOf([part('  ● ', AGENT_COLOR[a.nome] ?? LILAS), part(a.nome, AGENT_COLOR[a.nome] ?? LILAS), part(` (${a.tool}) ${a.papel}`, MUTED)]))
-    : [{ text: '  Use /config perfil Trabalho para ligar a esteira.', color: 'yellow' as const }]
+    : [{ text: '  Crie o perfil Trabalho no app para ligar o time.', color: 'yellow' as const }]
   return [
     top, ...body, bottom,
     { text: '' },

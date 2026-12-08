@@ -46,6 +46,11 @@ describe('tela do terminal', () => {
     for (const n of ['Bússola', 'Forja', 'Lupa', 'Curinga']) expect(first).toContain(n)
   })
 
+  it('cabeçalho mostra o líder', () => {
+    const r = render(<App session={stub({ header: () => 'Tutti · app · líder Bússola' })} exit={() => {}} width={100} />)
+    expect(r.lastFrame()!.split('\n')[1]).toContain('líder Bússola')
+  })
+
   it('digitar /exit e Enter fecha', async () => {
     const exit = vi.fn()
     const s = stub({ run: vi.fn(async () => ({ exit: true as const })) })

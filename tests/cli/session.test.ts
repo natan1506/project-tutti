@@ -16,19 +16,30 @@ const brain = {
   plan: async () => ({ tarefa: 'Criar soma.js', pronto: 'teste passa' }),
   review: async () => ({ pronto: true, falta: '' }),
 } as Brain
+type Lead = (o: AdapterRunOptions) => AsyncGenerator<AgentEvent>
+/** Líder padrão: passa uma mudança ao time e responde. */
+const passa: Lead = async function* (o) {
+  await o.delegate!({ tipo: 'mudanca', tarefa: 'Criar soma.js', pronto: 'teste passa' })
+  yield { type: 'text', text: 'Bússola trabalhou.' }
+  yield { type: 'done' }
+}
 class Work implements AgentAdapter {
+  calls: AdapterRunOptions[] = []
+  constructor(private lead: Lead = passa) {}
   async *run(o: AdapterRunOptions): AsyncGenerator<AgentEvent> {
+    this.calls.push(o)
+    if (o.mode === 'lead') { yield* this.lead(o); return }
     if (o.mode !== 'consult') writeFileSync(join(o.cwd, 'soma.js'), 'x\n')
     yield { type: 'text', text: `${o.agent.nome} trabalhou.` }
     yield { type: 'done' }
   }
 }
 
-async function setup(o: { git?: boolean; autonomy?: AutonomyLevel } = {}) {
+async function setup(o: { git?: boolean; autonomy?: AutonomyLevel; lead?: Lead } = {}) {
   const cwd = realpathSync(mkdtempSync(join(tmpdir(), "proj-")))
   if (o.git !== false) { await runGit(cwd, ['init', '-q']); writeFileSync(join(cwd, 'a.txt'), 'a\n') }
   let session: Session | undefined
-  const w = new Work()
+  const w = new Work(o.lead)
   const core = await createCore({
     dataDir: mkdtempSync(join(tmpdir(), 'data-')), crypto: noCrypto, brain, homeDir: mkdtempSync(join(tmpdir(), 'h-')),
     adapters: { claude: w, codex: w, gemini: w, opencode: w }, toolReady: async () => true,
@@ -38,7 +49,8 @@ async function setup(o: { git?: boolean; autonomy?: AutonomyLevel } = {}) {
   session = await Session.open(core, cwd)
   const until = async (cond: () => boolean) => { for (let i = 0; i < 300 && !cond(); i++) await new Promise(r => setTimeout(r, 10)) }
   const texts = () => session!.lines().map(l => l.text)
-  return { session, core, cwd, until, texts }
+  const leadCalls = () => w.calls.filter(c => c.mode === 'lead')
+  return { session, core, cwd, until, texts, w, leadCalls }
 }
 
 describe('sessão do terminal', () => {
@@ -53,25 +65,25 @@ describe('sessão do terminal', () => {
     const t = await setup()
     expect(t.texts()[0].startsWith('╭')).toBe(true)
     expect(t.texts().slice(0, 7).join('\n')).toContain('█')
-    expect(t.texts().join('\n')).toContain('Bússola (Claude) cérebro')
+    expect(t.texts().join('\n')).toContain('Bússola (Claude) líder')
     await t.core.close()
   })
 
-  it('texto livre roda a esteira e as etapas viram linhas', async () => {
+  it('texto livre vai ao líder, que passa ao time; as etapas viram linhas', async () => {
     const t = await setup()
     await t.session.run({ kind: 'send', text: 'crie soma' })
     await t.until(() => t.texts().some(l => l.startsWith('✻ Pronto')))
-    expect(t.texts()).toEqual(expect.arrayContaining(['## Plano\nCriar soma.js\n\n**Pronto quando:** teste passa', 'Forja  Criar soma.js', '✓ Revisão: pronto']))
+    expect(t.texts()).toEqual(expect.arrayContaining(['Forja  Criar soma.js', 'Lupa  Testar: teste passa', 'Bússola trabalhou.']))
     expect(t.texts().at(-1)).toMatch(/^✻ Pronto em \d+s · \d\d:\d\d$/)
     await t.core.close()
   })
 
-  it('pedido, plano, cada etapa e a revisão vêm separados por uma linha em branco', async () => {
+  it('pedido, cada etapa e a resposta vêm separados por uma linha em branco', async () => {
     const t = await setup()
     await t.session.run({ kind: 'send', text: 'crie soma' })
     await t.until(() => t.texts().some(l => l.startsWith('✻ Pronto')))
     const x = t.texts()
-    for (const start of ['crie soma', '## Plano', 'Forja  ', 'Lupa  ', '✓ Revisão']) {
+    for (const start of ['crie soma', 'Forja  ', 'Lupa  ', 'Bússola trabalhou.']) {
       const i = x.findIndex(l => l.startsWith(start))
       expect(i, start).toBeGreaterThan(0)
       expect(x[i - 1], start).toBe('')
@@ -102,11 +114,11 @@ describe('sessão do terminal', () => {
     await t.core.close()
   })
 
-  it('autonomia que pede aprovação: o plano fica pendente e "s" segue', async () => {
-    const t = await setup({ autonomy: 'accept_edits' })
+  it('pedir permissão: passar a mudança ao time fica pendente e "s" segue', async () => {
+    const t = await setup({ autonomy: 'ask_all' })
     await t.session.run({ kind: 'send', text: 'crie soma' })
-    await t.until(() => t.session.pending()?.kind === 'plan')
-    expect(t.session.pending()!.text).toContain('Criar soma.js')
+    await t.until(() => t.session.pending()?.kind === 'approval')
+    expect(t.session.pending()!.text).toContain('Passar ao time: Criar soma.js')
     t.session.answer('s')
     await t.until(() => t.texts().some(l => l.startsWith('✻ Pronto')))
     expect(t.session.pending()).toBeNull()
@@ -152,7 +164,8 @@ describe('sessão do terminal', () => {
     const t = await setup()
     expect(await t.session.run({ kind: 'config' })).toEqual({ panel: 'config' })
     const rows = t.session.configView()
-    expect(rows.map(r => r.key)).toEqual(['perfil', 'cerebro', 'executor', 'tester', 'reserva', 'autonomia', 'voltas'])
+    expect(rows.map(r => r.key)).toEqual(['cerebro', 'executor', 'tester', 'reserva', 'autonomia', 'voltas'])
+    expect(rows[0]).toMatchObject({ label: 'Líder', value: 'Bússola', hint: 'Conversa com você e coordena o time' })
     const exec = rows.find(r => r.key === 'executor')!
     expect(exec).toMatchObject({ label: 'Executor', value: 'Forja' })
     expect(exec.hint.length).toBeGreaterThan(10)
@@ -168,7 +181,7 @@ describe('sessão do terminal', () => {
   it('/agents e /usage abrem painéis com o time e o gasto', async () => {
     const t = await setup()
     expect(await t.session.run({ kind: 'agents' })).toEqual({ panel: 'agents' })
-    expect(t.session.agentsView().map(a => `${a.nome}:${a.papel}`)).toEqual(['Bússola:cérebro', 'Forja:executor', 'Lupa:tester', 'Curinga:reserva', 'Radar:fora da esteira'])
+    expect(t.session.agentsView().map(a => `${a.nome}:${a.papel}`)).toEqual(['Bússola:líder', 'Forja:executor', 'Lupa:tester', 'Curinga:reserva', 'Radar:fora da esteira'])
     expect(await t.session.run({ kind: 'usage' })).toEqual({ panel: 'usage' })
     expect(t.session.usageView()).toMatchObject({ gasto: [], limites: expect.any(Array) })
     await t.core.close()
@@ -271,14 +284,19 @@ describe('modos (Shift+Tab)', () => {
     expect(t.core.store.getSetting(`autonomy:${t.cwd}`)).toBe('ask_all')
     await t.core.close()
   })
-  it('no modo só plano o pedido termina no plano, sem executor', async () => {
-    const t = await setup()
+  it('no modo só plano o líder não consegue passar mudança ao time', async () => {
+    let refused = ''
+    const t = await setup({ lead: async function* (o) {
+      refused = await o.delegate!({ tipo: 'mudanca', tarefa: 'Criar soma.js' })
+      yield { type: 'text', text: 'Plano: criar soma.js.' }
+      yield { type: 'done' }
+    } })
     expect(t.session.mode()).toBe('auto')
     t.session.cycleMode()
     expect(t.session.mode()).toBe('plan')
     await t.session.run({ kind: 'send', text: 'crie soma' })
     await t.until(() => t.texts().some(l => l.startsWith('✻ Pronto')))
-    expect(t.texts().some(l => l.startsWith('## Plano'))).toBe(true)
+    expect(refused.startsWith('Modo só plano')).toBe(true)
     expect(t.texts().some(l => l.startsWith('Forja  '))).toBe(false)
     await t.core.close()
   })
@@ -405,6 +423,82 @@ describe('checagem ao abrir e /doctor', () => {
     const t = await setup({ git: false })
     await t.until(() => t.texts().some(l => l.includes('Pasta sem git')))
     expect(t.texts().some(l => l.includes('Pasta sem git'))).toBe(true)
+    await t.core.close()
+  })
+})
+
+describe('conversa com o líder', () => {
+  const finished = (t: Awaited<ReturnType<typeof setup>>, n: number) =>
+    t.until(() => t.core.store.listRuns(t.session.conversationId).filter(r => !r.parentRunId && r.status !== 'running').length >= n)
+  const answer: Lead = async function* () { yield { type: 'text', text: 'ok' }; yield { type: 'done' } }
+
+  it('mensagem vai para o líder numa conversa contínua', async () => {
+    const t = await setup({ lead: answer })
+    await t.session.run({ kind: 'send', text: 'o que tem em a.txt?' })
+    await finished(t, 1)
+    await t.session.run({ kind: 'send', text: 'e agora?' })
+    await finished(t, 2)
+    const tops = t.core.store.listRuns(t.session.conversationId).filter(r => !r.parentRunId)
+    const lider = t.session.profile().esteira!.cerebro
+    expect(tops.map(r => r.agentId)).toEqual([lider, lider])
+    expect(t.leadCalls()).toHaveLength(2)
+    expect(t.session.header()).toContain('líder Bússola')
+    await t.core.close()
+  })
+
+  it('continue depois de erro retoma a mesma conversa', async () => {
+    let n = 0
+    const t = await setup({ lead: async function* () {
+      if (n++ === 0) { yield { type: 'error', message: 'quebrou' }; return }
+      yield { type: 'text', text: 'retomei' }; yield { type: 'done' }
+    } })
+    await t.session.run({ kind: 'send', text: 'faz o card' })
+    await finished(t, 1)
+    expect(t.core.store.listRuns(t.session.conversationId)[0].status).toBe('error')
+    await t.session.run({ kind: 'send', text: 'continue' })
+    await finished(t, 2)
+    expect(t.leadCalls()).toHaveLength(2)
+    expect(t.leadCalls()[1].prompt).toContain('continue')
+    expect(t.texts()).toContain('retomei')
+    await t.core.close()
+  })
+
+  it('mensagem com o líder trabalhando entra na fila e vai uma vez, na ordem', async () => {
+    let release!: () => void
+    const gate = new Promise<void>(r => { release = r })
+    const t = await setup({ lead: async function* (o) {
+      if (o.prompt.endsWith('primeira')) await gate
+      yield { type: 'text', text: `feito: ${o.prompt.split('\n').at(-1)}` }; yield { type: 'done' }
+    } })
+    await t.session.run({ kind: 'send', text: 'primeira' })
+    await t.until(() => t.leadCalls().length === 1)
+    await t.session.run({ kind: 'send', text: 'segunda' })
+    await t.session.run({ kind: 'send', text: 'terceira' })
+    expect(t.texts()).toEqual(expect.arrayContaining(['Na fila: segunda', 'Na fila: terceira']))
+    expect(t.leadCalls()).toHaveLength(1)
+    release()
+    await finished(t, 3)
+    await t.until(() => t.texts().includes('feito: terceira'))
+    expect(t.leadCalls().map(c => c.prompt.split('\n').at(-1))).toEqual(['primeira', 'segunda', 'terceira'])
+    await t.core.close()
+  })
+
+  it('líder sem limite cai na esteira, avisando', async () => {
+    const t = await setup({ lead: answer })
+    t.core.store.recordLimit({ tool: 'claude', window: 'seven_day', utilization: 100, resetsAt: Date.now() + 86_400_000, at: Date.now() })
+    await t.session.run({ kind: 'send', text: 'crie soma' })
+    await finished(t, 1)
+    expect(t.texts().some(l => l.includes('Bússola indisponível (sem limite até') && l.endsWith('seguindo pela esteira'))).toBe(true)
+    expect(t.leadCalls()).toHaveLength(0)
+    const top = t.core.store.listRuns(t.session.conversationId).find(r => !r.parentRunId)!
+    expect(t.core.store.listEvents(top.id).some(e => e.type === 'team_started')).toBe(true)
+    await t.core.close()
+  })
+
+  it('/config perfil explica que o terminal usa sempre o Trabalho', async () => {
+    const t = await setup()
+    expect((await t.session.run({ kind: 'config', key: 'perfil', value: 'Padrão' })).message).toBe('No terminal o time é sempre o Trabalho; perfis ficam no app.')
+    expect(t.session.profileName()).toBe('Trabalho')
     await t.core.close()
   })
 })
