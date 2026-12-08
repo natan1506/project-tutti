@@ -145,7 +145,7 @@ describe('esteira', () => {
 
   it('cérebro sem limite: outro agente do time assume como cérebro e o pedido segue', async () => {
     const t = await setup()
-    const segunda = new Date(2026, 10, 16, 9, 0).getTime()
+    const segunda = Date.now() + 3 * 86_400_000 // sempre no futuro (a data fixa venceu)
     t.store.recordLimit({ tool: 'claude', window: 'seven_day', utilization: 100, resetsAt: segunda, at: Date.now() })
     const id = await t.start()
     await t.team.whenFinished(id)
@@ -159,7 +159,7 @@ describe('esteira', () => {
 
   it('todos sem limite: o time para avisando', async () => {
     const t = await setup()
-    const segunda = new Date(2026, 10, 16, 9, 0).getTime()
+    const segunda = Date.now() + 3 * 86_400_000 // sempre no futuro (a data fixa venceu)
     for (const tool of ['claude', 'codex', 'opencode'] as const) t.store.recordLimit({ tool, window: 'seven_day', utilization: 100, resetsAt: segunda, at: Date.now() })
     const id = await t.start()
     await t.team.whenFinished(id)

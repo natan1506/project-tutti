@@ -15,3 +15,7 @@ export interface Lineup { steps: TeamStep[]; big: boolean; summary: string }
 /** `consulta`: o pedido só quer informação; o executor responde direto ao Natan, sem tester nem revisão. */
 export interface EsteiraPlan { tarefa: string; pronto: string; comando?: string; consulta?: boolean }
 export interface EsteiraReview { pronto: boolean; falta: string }
+
+/** Tipo de trabalho que o líder passa ao time (desenho terminal-conversa §3.1). */
+export type DelegationKind = 'mudanca' | 'pequena' | 'consulta'
+export interface DelegationRequest { tipo: DelegationKind; tarefa: string; pronto?: string; comando?: string }

@@ -12,8 +12,7 @@ import type { Store } from '../store/db'
 import type { Brain, UsageSink } from './brain'
 import { parseEsteiraPlan, parseEsteiraReview } from './parse'
 import { executorPrompt, testerPrompt } from './prompts'
-import { runCheck, type CheckResult } from './check'
-import { decide } from '../policy/commandPolicy'
+import { makeTeamSteps, type StepStop } from './delegation'
 import type { TeamStartInput } from './teamService'
 
 // Esteira (spec tutti-terminal §3): cérebro → executor → tester → cérebro, com no máximo `maxVoltas` devoluções.
@@ -37,13 +36,7 @@ export function brainOut(limits: LimitWindow[], tool: ToolKind, now: number): { 
   return until > 0 ? { out: true, until } : { out: true }
 }
 
-/** Quem faz o papel agora: o titular se pronto; senão a reserva; senão ninguém. */
-export function pickForRole(role: 'executor' | 'tester', e: Esteira, ready: (id: string) => boolean): { id: string; swappedFrom?: string } | null {
-  const titular = e[role]
-  if (ready(titular)) return { id: titular }
-  if (e.reserva && ready(e.reserva)) return { id: e.reserva, swappedFrom: titular }
-  return null
-}
+export { pickForRole } from './delegation'
 
 export interface EsteiraCtx {
   parentId: string
@@ -67,9 +60,6 @@ export interface EsteiraCtx {
   /** Pasta pessoal (instruções globais e memória do Claude Code); padrão: a do usuário. */
   homeDir?: string
 }
-
-const childText = (store: Store, id: string) =>
-  store.listEvents(id).flatMap(ev => (ev.type === 'text' ? [ev.text] : [])).join('\n').slice(-4000)
 
 /** Chama o cérebro e valida; uma nova tentativa se a resposta vier inválida. */
 async function askBrain<T>(call: () => Promise<unknown>, parse: (raw: unknown) => T | null, signal: AbortSignal): Promise<T | null | 'abort'> {
@@ -138,56 +128,17 @@ export async function runEsteira(ctx: EsteiraCtx): Promise<RunStatus> {
     return 'cancelled'
   }
 
-  const readyIds = async () => {
-    const ids = [e.executor, e.tester, ...(e.reserva ? [e.reserva] : [])]
-    const ok = await Promise.all(ids.map(async id => ((await runs.availability(id as AgentId)).ok ? id : null)))
-    return new Set(ok.filter(Boolean) as string[])
+  const teamSteps = makeTeamSteps(ctx)
+  /** Um passo parou: mostra o porquê como antes (erro de disponibilidade ou linha de texto). */
+  const halt = (r: StepStop): RunStatus => {
+    if (r.reason) say(r.asError ? { type: 'error', message: r.reason } : { type: 'text', text: r.reason })
+    return r.stop
   }
-
-  /** Roda um papel; devolve o texto do filho ou o status que encerra o pedido. */
-  const step = async (role: 'executor' | 'tester', prompt: string): Promise<{ text: string; last: string } | { stop: RunStatus }> => {
-    const ready = await readyIds()
-    const pick = pickForRole(role, e, id => ready.has(id))
-    if (!pick) {
-      const who = [e[role], e.reserva].filter(Boolean).map(id => getAgent(id as AgentId).nome).join(' e ')
-      return { stop: failed(`Ninguém disponível para ${role === 'executor' ? 'executar' : 'testar'}: ${who} ${e.reserva ? 'estão indisponíveis' : 'está indisponível'}.`) }
-    }
-    if (pick.swappedFrom) {
-      const hint = (await runs.availability(pick.swappedFrom as AgentId))
-      const reason = `${getAgent(pick.swappedFrom as AgentId).nome} indisponível${hint.ok ? '' : `: ${hint.hint}`}`
-      say({ type: 'esteira_swap', role, from: pick.swappedFrom as AgentId, to: pick.id as AgentId, reason })
-    }
-    if (signal.aborted) return { stop: 'cancelled' }
-    const id = await runs.startChild({ projectPath: cwd, conversationId: input.conversationId, agentId: pick.id as AgentId, parentRunId: parentId, prompt, write: true })
-    ctx.active.add(id)
-    if (signal.aborted) runs.cancel(id)
-    say({ type: 'child_started', runId: id, agentId: pick.id as AgentId, task: role === 'executor' ? plan.tarefa : `Testar: ${plan.pronto}` })
-    const final = await ctx.settle(id)
-    ctx.active.delete(final)
-    if (signal.aborted) return { stop: 'cancelled' }
-    const run = store.getRun(final)
-    const nome = getAgent((run?.agentId ?? pick.id) as AgentId).nome
-    if (run?.status === 'error') { say({ type: 'text', text: `Parei porque o ${nome} falhou.` }); return { stop: 'error' } }
-    if (run?.status === 'cancelled') { say({ type: 'text', text: `Parei porque o passo do ${nome} foi cancelado.` }); return { stop: 'cancelled' } }
-    const last = store.listEvents(final).flatMap(ev => (ev.type === 'text' ? [ev.text] : [])).at(-1) ?? ''
-    return { text: childText(store, final), last }
+  const step = async (role: 'executor' | 'tester', prompt: string) => {
+    const r = await teamSteps.step(role, prompt, role === 'executor' ? plan.tarefa : `Testar: ${plan.pronto}`)
+    return 'stop' in r ? { stop: halt(r) } : r
   }
-
-  /** Roda o critério de pronto (o `comando` do plano) depois do tester; pede aprovação se a política não liberar. */
-  let warnedNoCheck = false
-  const verify = async (): Promise<CheckResult | undefined> => {
-    const note = (text: string) => { if (!warnedNoCheck) { warnedNoCheck = true; say({ type: 'notice', text }) } }
-    if (!plan.comando) { note('Sem comando de verificação: o pronto depende só da revisão do cérebro.'); return undefined }
-    const level = ctx.autonomy === 'autonomous' ? 'accept_edits' : ctx.autonomy
-    const d = decide({ toolName: 'Bash', input: { command: plan.comando } }, cwd, { level, sandboxed: false })
-    if (d.decision !== 'allow') {
-      const ok = await ctx.approve?.({ toolName: 'Bash', summary: plan.comando, ...(d.reason ? { reason: d.reason } : {}) }) ?? false
-      if (!ok) { note('Você não liberou o comando de verificação: o pronto depende só da revisão do cérebro.'); return undefined }
-    }
-    const r = await runCheck(plan.comando, cwd, signal)
-    say({ type: 'esteira_check', ...r })
-    return r
-  }
+  const verify = () => teamSteps.verify(plan.comando)
 
   // Consulta: o executor responde e a resposta vai direto ao Natan (sem tester, revisão nem segunda volta: economiza
   // o cérebro e o tempo num pedido que não muda nada).

@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto'
 import { getAgent, type AgentDef, type AgentId, type ToolKind } from '@shared/agents'
 import { isPaidApi, PADRAO, type Profile } from '@shared/profiles'
 import type { RunEvent, RunStatus } from '@shared/events'
-import type { Confirmation, Lineup, Triage } from '@shared/team'
+import type { Confirmation, DelegationRequest, Lineup, Triage } from '@shared/team'
 import type { AgentAdapter } from '../adapters/types'
 import { isGitRepo } from '../git/git'
 import { effectiveModel, type RunService } from '../runs/runService'
@@ -12,6 +12,7 @@ import { parseConfirmation, parseLineup, parseTriage } from './parse'
 import { childPrompt, confirmPrompt } from './prompts'
 import { buildWaves, isBig, normalizeAreas } from './schedule'
 import { runEsteira } from './esteira'
+import { runDelegation } from './delegation'
 
 // Spec §5.2–5.4: um pedido de time é um run-pai do Bússola (ponto de restauração e diff do pedido inteiro)
 // com um run-filho por passo da escalação.
@@ -96,6 +97,31 @@ export class TeamService {
     this.say(parentId, { type: 'team_started' })
     this.finished.set(parentId, this.lifecycle(parentId, input, profile, this.deps.runs.signalOf(parentId)!, git))
     return parentId
+  }
+
+  /**
+   * "Passar ao time" do líder (desenho terminal-conversa §3.1): os passos viram filhos do pedido do líder, que já tem
+   * a vez do projeto e o ponto de restauração. Devolve o relatório em texto; nunca lança.
+   */
+  async delegate(parentRunId: string, input: TeamStartInput, signal: AbortSignal, req: DelegationRequest): Promise<string> {
+    const profile = this.profile(input.profileId)
+    if (!profile.esteira) return 'Este perfil não tem time (esteira) para receber trabalho.'
+    const { runs } = this.deps
+    const active = new Set<string>()
+    const onAbort = () => { for (const c of active) runs.cancel(c) }
+    signal.addEventListener('abort', onAbort, { once: true })
+    try {
+      return await runDelegation({
+        parentId: parentRunId, input, profile, signal, active, runs, store: this.deps.store,
+        say: ev => this.say(parentRunId, ev), autonomy: runs.autonomyOf(input.projectPath),
+        settle: id => this.settle(id, active, signal), approve: r => runs.askApproval(parentRunId, signal, r),
+        mode: () => (input.planOnly ? 'plan' : runs.autonomyOf(input.projectPath) === 'autonomous' ? 'auto' : 'ask'),
+      }, req)
+    } finally {
+      signal.removeEventListener('abort', onAbort)
+      for (const c of active) runs.cancel(c)
+      await Promise.all([...active].map(c => runs.whenFinished(c)))
+    }
   }
 
   whenFinished(parentId: string): Promise<void> {
