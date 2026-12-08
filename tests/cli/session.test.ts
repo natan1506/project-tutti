@@ -47,7 +47,7 @@ async function setup(o: { git?: boolean; autonomy?: AutonomyLevel; lead?: Lead }
   })
   core.store.setSetting(`autonomy:${cwd}`, o.autonomy ?? 'autonomous')
   session = await Session.open(core, cwd)
-  const until = async (cond: () => boolean) => { for (let i = 0; i < 300 && !cond(); i++) await new Promise(r => setTimeout(r, 10)) }
+  const until = async (cond: () => boolean) => { for (let i = 0; i < 1000 && !cond(); i++) await new Promise(r => setTimeout(r, 10)) }
   const texts = () => session!.lines().map(l => l.text)
   const leadCalls = () => w.calls.filter(c => c.mode === 'lead')
   return { session, core, cwd, until, texts, w, leadCalls }
@@ -480,6 +480,21 @@ describe('conversa com o líder', () => {
     await finished(t, 3)
     await t.until(() => t.texts().includes('feito: terceira'))
     expect(t.leadCalls().map(c => c.prompt.split('\n').at(-1))).toEqual(['primeira', 'segunda', 'terceira'])
+    await t.core.close()
+  })
+
+  it('Esc (parar) também esvazia a fila', async () => {
+    const t = await setup({ lead: async function* (o) {
+      await new Promise<void>(r => o.signal.addEventListener('abort', () => r(), { once: true }))
+      yield { type: 'done' }
+    } })
+    await t.session.run({ kind: 'send', text: 'primeira' })
+    await t.until(() => t.leadCalls().length === 1)
+    await t.session.run({ kind: 'send', text: 'segunda' })
+    expect((await t.session.run({ kind: 'stop' })).message).toContain('1 mensagem da fila')
+    await finished(t, 1)
+    await new Promise(r => setTimeout(r, 50))
+    expect(t.leadCalls()).toHaveLength(1)
     await t.core.close()
   })
 

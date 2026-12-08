@@ -286,6 +286,14 @@ describe('modo líder', () => {
     expect(asked).toEqual([expect.objectContaining({ reason: 'mcp' })])
   })
 
+  it('MCP só leitura: a escrita é recusada sem mandar passar ao time', async () => {
+    const can = makeCanUseTool(lead({ mcp: [{ ...LINEAR, write: false }] }))
+    const r = await can('mcp__linear__save_comment', { issueId: 'DOKZ-1', body: 'oi' }, ctx) as { behavior: string; message?: string }
+    expect(r.behavior).toBe('deny')
+    expect(r.message).toContain('só leitura')
+    expect(r.message).not.toContain('passar_ao_time')
+  })
+
   it('a ferramenta passar_ao_time está no servidor tutti', () => {
     const o = buildClaudeOptions(lead({ mcp: [LINEAR] }), async () => ({ behavior: 'allow' }))
     expect(o.mcpServers).toHaveProperty('tutti')

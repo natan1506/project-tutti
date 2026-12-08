@@ -138,6 +138,8 @@ async function leadDecision(opts: AdapterRunOptions, toolName: string, input: Re
   const mcp = mcpToolAccess(opts.mcp ?? [], toolName)
   if (mcp === 'read') return allow
   if (mcp === 'write') return approveMcpWrite(opts, toolName, input)
+  // O time também não escreve em MCP: a recusa não pode mandar passar ao time.
+  if (mcp === 'deny') return { behavior: 'deny' as const, message: 'Esta ação do MCP não está liberada: ele está só leitura para você. Diga ao Natan o que faria.' }
   if (toolName === 'AskUserQuestion') return askUserTool(opts, input)
   if (LEAD_READ.has(toolName) && classifyToolCall({ toolName, input }, opts.cwd) === 'allow') return allow
   if (toolName === 'Bash' && typeof input.command === 'string' && isReadOnlyCommand(input.command, opts.cwd)) return allow

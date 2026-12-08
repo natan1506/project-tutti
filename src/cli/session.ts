@@ -312,7 +312,12 @@ export class Session implements SessionView {
     switch (cmd.kind) {
       case 'exit': return { exit: true }
       case 'send': return this.send(cmd.text)
-      case 'stop': return { message: `Parei ${this.core.runs.cancelAll()} pedido(s).` }
+      case 'stop': {
+        // Parar também esvazia a fila: senão a próxima mensagem sairia logo depois do Esc.
+        const dropped = this.queue.splice(0).length
+        const parei = `Parei ${this.core.runs.cancelAll()} pedido(s).`
+        return { message: dropped ? `${parei} Tirei ${dropped} mensage${dropped > 1 ? 'ns' : 'm'} da fila.` : parei }
+      }
       case 'new':
       case 'clear': {
         this.conversationId = this.core.store.createConversation(this.project.id, 'Terminal').id
