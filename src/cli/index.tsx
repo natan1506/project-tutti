@@ -5,6 +5,7 @@ import { join } from 'node:path'
 import { createCore } from '../main/core'
 import { App } from './App'
 import { Session } from './session'
+import { readInstalledVersion, staleVersionNotice } from './version'
 
 // Entrada do comando `tutti` (spec tutti-terminal §6): roda com o Node do Electron (ELECTRON_RUN_AS_NODE)
 // e abre o mesmo banco do app. Não lê chaves de API: agentes por API ficam indisponíveis aqui.
@@ -38,11 +39,22 @@ async function main() {
   })
   session = await Session.open(core, process.cwd(), VERSION)
   const stopPolling = core.usage.startPolling()
+  // Ao abrir e a cada hora: o app atualizou por baixo deste terminal? Avisa uma vez por versão.
+  let warned = ''
+  const checkVersion = () => {
+    const installed = readInstalledVersion(process.argv[1] ?? '')
+    const notice = staleVersionNotice(VERSION, installed)
+    if (notice && installed !== warned) { warned = installed!; session!.say(notice, 'yellow') }
+  }
+  checkVersion()
+  const versionTimer = setInterval(checkVersion, 60 * 60_000)
+  versionTimer.unref()
   const out = process.stdout
   let ink: ReturnType<typeof render> | undefined
   const input = wheelStdin(process.stdin)
   const close = async () => {
     stopPolling()
+    clearInterval(versionTimer)
     out.write(MOUSE_OFF)
     ink?.unmount()
     await core.close()
