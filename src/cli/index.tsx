@@ -6,6 +6,7 @@ import { createCore } from '../main/core'
 import { App } from './App'
 import { Session } from './session'
 import { readInstalledVersion, staleVersionNotice } from './version'
+import { pipeErrorNotice } from './crash'
 
 // Entrada do comando `tutti` (spec tutti-terminal §6): roda com o Node do Electron (ELECTRON_RUN_AS_NODE)
 // e abre o mesmo banco do app. Não lê chaves de API: agentes por API ficam indisponíveis aqui.
@@ -38,6 +39,14 @@ async function main() {
     onUsage: s => session?.onUsage(s),
   })
   session = await Session.open(core, process.cwd(), VERSION)
+  process.on('uncaughtException', e => {
+    const notice = pipeErrorNotice(e)
+    if (notice) { session?.say(notice, 'gray'); return }
+    out.write(MOUSE_OFF)
+    ink?.unmount()
+    console.error(`Tutti caiu: ${e instanceof Error ? e.stack ?? e.message : String(e)}`)
+    process.exit(1)
+  })
   const stopPolling = core.usage.startPolling()
   // Ao abrir e a cada hora: o app atualizou por baixo deste terminal? Avisa uma vez por versão.
   let warned = ''
