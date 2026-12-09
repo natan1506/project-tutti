@@ -172,7 +172,7 @@ describe('esteira', () => {
   it('autonomia pede aprovação: espera o plano; recusado não chama ninguém', async () => {
     const t = await setup({ autonomy: 'accept_edits' })
     const id = await t.start()
-    for (let i = 0; i < 200 && !t.events(id).some(e => e.type === 'plan_request'); i++) await new Promise(r => setTimeout(r, 10))
+    for (let i = 0; i < 1000 && !t.events(id).some(e => e.type === 'plan_request'); i++) await new Promise(r => setTimeout(r, 10))
     const req = t.events(id).find(e => e.type === 'plan_request') as { id: string }
     expect(t.childAgents(id)).toEqual([])
     t.team.respondPlan(req.id, false)

@@ -249,6 +249,16 @@ export class RunService {
     return this.controllers.size
   }
 
+  /** Espera (até `ms`) todo pedido terminar de vez, inclusive soltar a trava do projeto: antes de fechar o banco. */
+  async settled(ms = 5000): Promise<void> {
+    let timer: ReturnType<typeof setTimeout> | undefined
+    await Promise.race([
+      Promise.allSettled([...this.finished.values()]),
+      new Promise<void>(r => { timer = setTimeout(r, ms) }),
+    ])
+    clearTimeout(timer)
+  }
+
   async undo(runId: string, paths?: string[]): Promise<UndoResult> {
     const dir = this.deps.store.projectPathForRun(runId)
     const { before, after } = refs(runId)

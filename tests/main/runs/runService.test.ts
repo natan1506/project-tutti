@@ -46,6 +46,18 @@ const types = (evs: RunEvent[]) => evs.map(e => e.type)
 const waitFor = async (cond: () => boolean) => { for (let i = 0; i < 200 && !cond(); i++) await new Promise(r => setTimeout(r, 10)) }
 
 describe('RunService', () => {
+  it('settled espera cada pedido soltar a trava do projeto (fechar o banco depois não quebra)', async () => {
+    const { dir, store, svc, start, untilRunning } = await setup(async function* (o) {
+      await new Promise<void>(r => o.signal.addEventListener('abort', () => r(), { once: true }))
+      yield { type: 'done', sessionId: 's' }
+    })
+    await start()
+    await untilRunning()
+    svc.cancelAll()
+    await svc.settled()
+    expect(store.lockProject(dir, 'outro', process.pid, () => true)).toBe(true)
+  })
+
   it('pedido do líder recebe a ferramenta de passar ao time e os passos viram filhos', async () => {
     const asked: string[] = []
     const { conv, dir, emitted, fake, svc } = await setup(async function* (o) {

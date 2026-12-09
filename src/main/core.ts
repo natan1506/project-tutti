@@ -140,8 +140,8 @@ export async function createCore(o: CoreOptions): Promise<Core> {
     store, profiles, keys, runs, team, usage, skills, tools, opencode, mcp,
     async close() {
       runs.cancelAll()
-      // Os pedidos cancelados ainda gravam o fim no banco: espera (até ~5 s) antes de fechar.
-      for (let i = 0; i < 50 && runs.activeCount() > 0; i++) await new Promise(r => setTimeout(r, 100))
+      // Os pedidos cancelados ainda gravam o fim e soltam a trava no banco: espera (até ~5 s) antes de fechar.
+      await runs.settled()
       await opencode.close()
       store.close()
     },
