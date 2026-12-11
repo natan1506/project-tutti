@@ -36,6 +36,20 @@ describe('detectTools', () => {
     expect(t.gemini).toMatchObject({ installed: true, loggedIn: false, hint: 'Entre no Antigravity' })
   })
 
+  it('Antigravity novo (login no Keychain, sem o arquivo) conta como logado, sem ler o segredo', async () => {
+    const calls: string[][] = []
+    const withKeychain: Exec = async (cmd, args) => {
+      calls.push([cmd, ...args])
+      if (cmd === 'security') return { code: 0, stdout: 'keychain: ...', stderr: '' }
+      return exec(ALL)(cmd, args)
+    }
+    const t = await detectTools(withKeychain, home())
+    expect(t.gemini).toMatchObject({ installed: true, loggedIn: true })
+    expect(t.gemini.hint).toBeUndefined()
+    expect(calls).toContainEqual(['security', 'find-generic-password', '-s', 'gemini', '-a', 'antigravity'])
+    expect(calls.flat()).not.toContain('-w')
+  })
+
   it('opencode ausente pede instalação; instalado não exige login (modelos gratuitos)', async () => {
     expect((await detectTools(exec({ ...ALL, opencode: null }), loggedHome())).opencode.hint).toBe('Instale o opencode')
     expect((await detectTools(exec(ALL), home())).opencode).toMatchObject({ installed: true, loggedIn: true })
