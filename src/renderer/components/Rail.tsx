@@ -6,7 +6,7 @@ import { useSkillStore } from '../state/skillStore'
 import { useVoiceStore } from '../state/voiceStore'
 import icon from '../assets/icon.png'
 
-// Barra da esquerda: logo e os atalhos de configuração. O topo fica livre para os botões da janela.
+// Barra da esquerda: logo, os atalhos de configuração e, no pé, a versão. O topo fica livre para os botões da janela.
 
 function RailButton({ label, Icon, on, onClick }: { label: string; Icon: LucideIcon; on: boolean; onClick(): void }) {
   return (
@@ -37,6 +37,7 @@ export function Rail() {
         <RailButton label="Vozes" Icon={AudioLines} on={voicesOpen} onClick={() => openVoices(true)} />
         <RailButton label="Mascotes" Icon={Palette} on={mascotsOpen} onClick={() => openMascots(true)} />
       </div>
+      <span className="rail-version" title={`Tutti ${__TUTTI_VERSION__}`}>v{__TUTTI_VERSION__}</span>
     </nav>
   )
 }

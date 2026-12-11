@@ -19,5 +19,5 @@ export default defineConfig({
     // renderer com sandbox: true exige preload em CommonJS
     build: { rollupOptions: { output: { format: 'cjs', entryFileNames: '[name].cjs' } } },
   },
-  renderer: { resolve: { alias: shared }, plugins: [react()] },
+  renderer: { resolve: { alias: shared }, plugins: [react()], define: { __TUTTI_VERSION__: JSON.stringify(pkg.version) } },
 })

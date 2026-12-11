@@ -24,4 +24,10 @@ describe('barra lateral', () => {
     expect(useVoiceStore.getState().open).toBe(true)
     expect(r.getByRole('button', { name: 'Vozes' }).getAttribute('aria-pressed')).toBe('true')
   })
+
+  it('mostra a versão do Tutti no pé da barra', () => {
+    const r = render(<Rail />)
+    const v = r.getByText(/^v\d+\.\d+\.\d+$/)
+    expect(v.getAttribute('title')).toBe(`Tutti ${v.textContent!.slice(1)}`)
+  })
 })
