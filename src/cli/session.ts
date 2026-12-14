@@ -384,7 +384,7 @@ export class Session implements SessionView {
         this.busy = await this.core.runs.start({ ...base, agentId: lider.id, mode: 'lead' })
         return {}
       }
-      this.say(`${lider.nome} indisponível (${why}) — seguindo pela esteira`, 'gray')
+      this.say(why, 'gray')
       this.busy = await this.core.team.start(base)
       return {}
     } catch (e) {
@@ -396,13 +396,16 @@ export class Session implements SessionView {
     }
   }
 
-  /** Por que o líder não pode conversar agora (null = pode). Neste plano, só o Claude conduz a conversa. */
+  /** Linha que explica por que o pedido vai pela esteira, e não pela conversa (null = o líder conversa). */
   private async leaderBlocked(lider: ReturnType<typeof getAgent>): Promise<string | null> {
-    if (lider.transport.kind !== 'cli' || lider.tool !== 'claude') return 'só o Claude conduz a conversa por enquanto'
-    const out = brainOut(this.core.store.latestLimits(), lider.tool, Date.now())
-    if (out.out) return `sem limite${out.until ? ` até ${quando(out.until)}` : ''}`
+    const fora = (why: string) => `${lider.nome} indisponível (${why}) — seguindo pela esteira`
     const a = await this.core.runs.availability(lider.id)
-    return a.ok ? null : a.hint || 'não está pronto'
+    if (!a.ok) return fora(a.hint || 'não está pronto')
+    const out = brainOut(this.core.store.latestLimits(), lider.tool, Date.now())
+    if (out.out) return fora(`sem limite${out.until ? ` até ${quando(out.until)}` : ''}`)
+    // Pronto, mas ainda sem a ferramenta de passar ao time: planeja na esteira; não é indisponibilidade.
+    if (lider.transport.kind !== 'cli' || lider.tool !== 'claude') return `${lider.nome} planeja pela esteira, sem conversa contínua (por enquanto só o Claude conversa). Para trocar o líder: /config`
+    return null
   }
 
   private history(index?: number): RunResult {

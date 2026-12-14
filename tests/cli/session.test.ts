@@ -510,6 +510,20 @@ describe('conversa com o líder', () => {
     await t.core.close()
   })
 
+  it('líder que não é o Claude, mas está pronto, não aparece como indisponível: planeja pela esteira', async () => {
+    const t = await setup({ lead: answer })
+    const p = t.session.profile()
+    const curinga = p.agents.find(a => a.nome === 'Curinga')!.id
+    const { reserva: _, ...semReserva } = p.esteira!
+    expect(t.core.profiles.save({ ...p, esteira: { ...semReserva, cerebro: curinga } })).toMatchObject({ ok: true })
+    await t.session.run({ kind: 'send', text: 'o que temos de qas?' })
+    await finished(t, 1)
+    expect(t.texts()).toContain('Curinga planeja pela esteira, sem conversa contínua (por enquanto só o Claude conversa). Para trocar o líder: /config')
+    expect(t.texts().some(l => l.includes('indisponível'))).toBe(false)
+    expect(t.leadCalls()).toHaveLength(0)
+    await t.core.close()
+  })
+
   it('/config perfil explica que o terminal usa sempre o Trabalho', async () => {
     const t = await setup()
     expect((await t.session.run({ kind: 'config', key: 'perfil', value: 'Padrão' })).message).toBe('No terminal o time é sempre o Trabalho; perfis ficam no app.')
